@@ -37,7 +37,27 @@ Usage:
 python3 scripts/generate_inputs.py
 ```
 
-Writes test inputs to `data/` (random, repetitive, and trimmed Pizza&Chili English/DNA texts).
+This one command creates every input in `data/`:
+
+1. **Synthetic texts**: random strings with alphabet sizes 2, 4, 26 and 256, and repetitive
+   strings (`aaaa…`, periodic `abcabc…`, Fibonacci), sizes 10^3 to 10^7.
+2. **Real texts** from the [Pizza&Chili corpus](https://pizzachili.dcc.uchile.cl/texts.html):
+   - The script downloads the 50MB English and DNA files into `data/raw/` **only if they are not
+     already there**, so later runs are fast and work offline.
+   - It unzips them and keeps the first 1MB and 10MB as `english_1MB.txt`, `english_10MB.txt`,
+     `dna_1MB.txt` and `dna_10MB.txt`.
+
+Source files (about 20 MB and 14 MB compressed):
+
+- English: https://pizzachili.dcc.uchile.cl/texts/nlang/english.50MB.gz
+- DNA: https://pizzachili.dcc.uchile.cl/texts/dna/dna.50MB.gz
+
+If the download fails (no internet, site down), the script prints a message and still creates the
+synthetic inputs. To fix it, download the two `.gz` files from the links above, put them in
+`data/raw/`, and run the script again.
+
+`data/` is not tracked by git, so each person runs this script on their own machine.
+`benchmark.py` only uses the `.txt` files directly inside `data/`, never the originals in `data/raw/`.
 
 ## Run tests
 
