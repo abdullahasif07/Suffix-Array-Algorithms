@@ -2,12 +2,11 @@
 
 ## Project
 
-A comparison of four suffix array construction algorithms implemented in C++17:
+A current comparison of three suffix array construction algorithms implemented in C++17:
 
 - **Naive**: sort suffixes with direct string comparison
 - **Prefix Doubling**: rank by pairs of ranks, doubling the prefix length each round
 - **DC3** (skew algorithm)
-- **SA-IS** (induced sorting)
 
 We measure running time and peak memory on random, repetitive and real-world texts of different sizes and alphabet sizes.
 
@@ -24,10 +23,23 @@ make
 
 This builds `build/sa_run` (runs one algorithm) and `build/sa_check` (checks a suffix array). Use `make clean` to remove `build/` and `out/`.
 
+### Run from VS Code without typing commands
+
+Open this folder in VS Code, then choose **Terminal → Run Task...** and select:
+
+- **Build project** to compile everything.
+- **Run DC3 on cacao** to create the suffix array for the included example.
+- **Check DC3 result** to run DC3 and verify its output.
+- **Run correctness checks** to compare Naive, Prefix Doubling, and DC3 on small inputs.
+- **Run planned benchmarks (3 algorithms)** to collect the selected experiment results.
+- **Make plots from results** after the benchmark CSV has data.
+
+Task output appears inside VS Code. The existing “build active file” task is kept, but use “Build project” for the complete program because it needs all algorithm and I/O files linked together.
+
 Usage:
 
 ```bash
-./build/sa_run <naive|pd|dc3|sais> <input> [output]
+./build/sa_run <naive|pd|dc3> <input> [output]
 ./build/sa_check <input> <sa_file>
 ```
 
@@ -44,8 +56,10 @@ This one command creates every input in `data/`:
 2. **Real texts** from the [Pizza&Chili corpus](https://pizzachili.dcc.uchile.cl/texts.html):
    - The script downloads the 50MB English and DNA files into `data/raw/` **only if they are not
      already there**, so later runs are fast and work offline.
-   - It unzips them and keeps the first 1MB and 10MB as `english_1MB.txt`, `english_10MB.txt`,
-     `dna_1MB.txt` and `dna_10MB.txt`.
+   - It keeps the first 1MB and 10MB of English text. For DNA, it keeps the first 1MB and 10MB
+     A/C/G/T symbols after removing line breaks and other non-base bytes.
+   - The resulting files are `english_1MB.txt`, `english_10MB.txt`, `dna_1MB.txt`, and
+     `dna_10MB.txt`.
 
 Source files (about 20 MB and 14 MB compressed):
 
@@ -71,7 +85,7 @@ bash scripts/test_all.sh
 python3 scripts/benchmark.py
 ```
 
-Writes `results/results.csv` (median of 5 runs per input and algorithm).
+By default this runs the planned scaling, alphabet-size, and text-type inputs for Naive, Prefix Doubling, and DC3. Naive is limited to random alphabet-4 scaling inputs up to 100,000 symbols. Use `--experiment scaling`, `--experiment alphabet`, or `--experiment text-type` to run one group. It writes `results/results.csv` (median of 5 runs per input and algorithm).
 
 ## Plot
 
@@ -83,13 +97,12 @@ Saves plots to `plots/`.
 
 ## Machine specs
 
-_TODO: fill in before benchmarking._
-
-- CPU:
-- RAM:
-- OS:
-- Compiler (`g++ --version`):
-- Python version:
+- CPU: Apple M1
+- RAM: 8 GB
+- OS: macOS 27.2.1, arm64
+- Compiler: Apple clang 21.0.0 (`g++` command supplied by Command Line Tools)
+- C++ flags: `-O2 -std=c++17`
+- Python: 3.11.5
 
 ## Folder structure
 
