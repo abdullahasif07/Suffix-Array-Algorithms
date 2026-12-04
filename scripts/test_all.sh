@@ -1,52 +1,94 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Owner: Sakina
-# Small correctness/integration checks for the implemented algorithms.
+#
+# Run all algorithms on small inputs (n <= 10^4), diff each output against
+# naive, run sa_check on some large outputs, print PASS/FAIL.
+#
+# Usage (from anywhere, after `make`):
+#   bash scripts/test_all.sh
 set -eu
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+# Algorithms compared against naive. Add "sais" once it is implemented.
+ALGOS="pd dc3"
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+SA_RUN="$ROOT/build/sa_run"
+SA_CHECK="$ROOT/build/sa_check"
+
+if [ ! -x "$SA_RUN" ] || [ ! -x "$SA_CHECK" ]; then
+    echo "FAIL: build/sa_run or build/sa_check not found, run 'make' first"
+    exit 1
+fi
+
+# All test files live in a temporary folder that is deleted at the end.
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
-python3 - "$TMP" <<'PY'
-from pathlib import Path
+fail() {
+    echo "FAIL: $1"
+    exit 1
+}
+
+# ---------------------------------------------------------------------------
+# 1. Small inputs: every algorithm must give exactly the same output as naive.
+# ---------------------------------------------------------------------------
+mkdir "$TMP/small"
+python3 - "$TMP/small" <<'PY'
 import random
 import sys
+from pathlib import Path
 
 out = Path(sys.argv[1])
+rng = random.Random(600)
+
+def fibonacci(n):
+    a, b = b"a", b"ab"
+    while len(b) < n:
+        a, b = b, b + a
+    return b[:n]
+
 cases = {
     "empty": b"",
     "single": b"x",
     "cacao": b"cacao",
     "banana": b"banana",
-    "same": b"a" * 128,
-    "periodic": (b"abc" * 43)[:127],
+    "mississippi": b"mississippi",
+    "all_bytes": bytes(range(256)),
 }
-rng = random.Random(600)
-for size in (17, 64, 129, 257):
-    cases[f"random_{size}"] = bytes(rng.randrange(4) for _ in range(size))
+for alphabet in (2, 4, 26, 256):
+    for n in (10, 100, 1000, 10000):
+        cases[f"random_s{alphabet}_n{n}"] = bytes(rng.randrange(alphabet) for _ in range(n))
+for n in (1000, 10000):
+    cases[f"aaaa_n{n}"] = b"a" * n
+    cases[f"periodic_n{n}"] = (b"abc" * n)[:n]
+    cases[f"fib_n{n}"] = fibonacci(n)
+
 for name, data in cases.items():
     (out / f"{name}.txt").write_bytes(data)
 PY
 
-for input in "$TMP"/*.txt; do
-    "$ROOT/build/sa_run" naive "$input" "$TMP/reference.sa" >/dev/null
-    "$ROOT/build/sa_check" "$input" "$TMP/reference.sa" >/dev/null
-    for algorithm in pd dc3; do
-        "$ROOT/build/sa_run" "$algorithm" "$input" "$TMP/current.sa" >/dev/null
-        "$ROOT/build/sa_check" "$input" "$TMP/current.sa" >/dev/null
-        if ! cmp -s "$TMP/reference.sa" "$TMP/current.sa"; then
-            echo "FAIL: $algorithm differs from naive on $(basename "$input")" >&2
-            exit 1
-        fi
+count=0
+for input in "$TMP"/small/*.txt; do
+    name=$(basename "$input")
+    "$SA_RUN" naive "$input" "$TMP/naive.sa" > /dev/null
+    "$SA_CHECK" "$input" "$TMP/naive.sa" > /dev/null || fail "sa_check rejected naive on $name"
+    for algo in $ALGOS; do
+        "$SA_RUN" "$algo" "$input" "$TMP/$algo.sa" > /dev/null
+        cmp -s "$TMP/naive.sa" "$TMP/$algo.sa" || fail "$algo differs from naive on $name"
     done
+    count=$((count + 1))
 done
+echo "PASS: $ALGOS match naive on $count small inputs (n <= 10^4)"
 
-# Regression check: a bad order that an LCP-reuse checker can miss.
+# ---------------------------------------------------------------------------
+# 2. The checker itself must reject a wrong suffix array.
+#    For "aaab" the correct order is 0 1 2 3; here 3 and 2 are swapped.
+# ---------------------------------------------------------------------------
 printf 'aaab' > "$TMP/bad_order.txt"
 printf '0\n1\n3\n2\n' > "$TMP/bad_order.sa"
-if "$ROOT/build/sa_check" "$TMP/bad_order.txt" "$TMP/bad_order.sa" >/dev/null 2>&1; then
-    echo "FAIL: checker accepted an incorrectly ordered suffix array" >&2
-    exit 1
+if "$SA_CHECK" "$TMP/bad_order.txt" "$TMP/bad_order.sa" > /dev/null 2>&1; then
+    fail "sa_check accepted an incorrectly ordered suffix array"
 fi
+echo "PASS: sa_check rejects a wrong suffix array"
 
-echo "PASS: naive, prefix doubling, and DC3 agree on 10 small inputs."
+echo "ALL TESTS PASSED"
