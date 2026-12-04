@@ -79,6 +79,18 @@ synthetic inputs. To fix it, download the two `.gz` files from the links above, 
 bash scripts/test_all.sh
 ```
 
+Runs three groups of checks (about 3 seconds) and stops at the first failure:
+
+1. **Small inputs (n ≤ 10^4):** edge cases, random texts with alphabet sizes 2/4/26/256, and
+   `aaaa`, periodic and Fibonacci texts. Every algorithm's output must be identical to naive's.
+2. **Large inputs (10^5 and 10^6):** random, `aaaa` and Fibonacci texts, plus `english_1MB.txt`
+   and `dna_1MB.txt` if they exist in `data/`. Naive is too slow here, so `sa_check` verifies
+   each output instead.
+3. **Checker test:** `sa_check` must reject a deliberately wrong suffix array.
+
+The test inputs are created in a temporary folder and deleted afterwards. The algorithms tested
+are set by `ALGOS` at the top of the script.
+
 ## Benchmark
 
 ```bash
