@@ -81,7 +81,49 @@ done
 echo "PASS: $ALGOS match naive on $count small inputs (n <= 10^4)"
 
 # ---------------------------------------------------------------------------
-# 2. The checker itself must reject a wrong suffix array.
+# 2. Large inputs: naive is too slow here, so sa_check verifies each output.
+#    Also uses the real English/DNA files if generate_inputs.py has made them.
+# ---------------------------------------------------------------------------
+mkdir "$TMP/large"
+python3 - "$TMP/large" <<'PY'
+import random
+import sys
+from pathlib import Path
+
+out = Path(sys.argv[1])
+rng = random.Random(601)
+
+def fibonacci(n):
+    a, b = b"a", b"ab"
+    while len(b) < n:
+        a, b = b, b + a
+    return b[:n]
+
+for n in (100000, 1000000):
+    (out / f"random_s4_n{n}.txt").write_bytes(bytes(rng.randrange(4) for _ in range(n)))
+    (out / f"aaaa_n{n}.txt").write_bytes(b"a" * n)
+    (out / f"fib_n{n}.txt").write_bytes(fibonacci(n))
+PY
+
+for real in english_1MB.txt dna_1MB.txt; do
+    if [ -f "$ROOT/data/$real" ]; then
+        cp "$ROOT/data/$real" "$TMP/large/"
+    fi
+done
+
+count=0
+for input in "$TMP"/large/*.txt; do
+    name=$(basename "$input")
+    for algo in $ALGOS; do
+        "$SA_RUN" "$algo" "$input" "$TMP/$algo.sa" > /dev/null
+        "$SA_CHECK" "$input" "$TMP/$algo.sa" > /dev/null || fail "sa_check rejected $algo on $name"
+    done
+    count=$((count + 1))
+done
+echo "PASS: sa_check accepts $ALGOS on $count large inputs (n up to 10^6)"
+
+# ---------------------------------------------------------------------------
+# 3. The checker itself must reject a wrong suffix array.
 #    For "aaab" the correct order is 0 1 2 3; here 3 and 2 are swapped.
 # ---------------------------------------------------------------------------
 printf 'aaab' > "$TMP/bad_order.txt"
