@@ -66,7 +66,7 @@
             "presentation": { "reveal": "always", "panel": "dedicated", "focus": false }
         },
         {
-            "label": "Run planned benchmarks (3 algorithms)",
+            "label": "Run planned benchmarks (4 algorithms)",
             "type": "shell",
             "command": "python3 scripts/benchmark.py --experiment all",
             "dependsOn": "Build project",

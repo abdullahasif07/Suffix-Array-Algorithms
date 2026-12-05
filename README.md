@@ -2,11 +2,14 @@
 
 ## Project
 
-A current comparison of three suffix array construction algorithms implemented in C++17:
+A comparison of four suffix array construction algorithms implemented in C++17:
 
 - **Naive**: sort suffixes with direct string comparison
 - **Prefix Doubling**: rank by pairs of ranks, doubling the prefix length each round
 - **DC3** (skew algorithm)
+- **SA-IS** (induced sorting)
+
+For a step-by-step explanation of how to run everything and why, see [GUIDE.md](GUIDE.md).
 
 We measure running time and peak memory on random, repetitive and real-world texts of different sizes and alphabet sizes.
 
@@ -30,8 +33,8 @@ Open this folder in VS Code, then choose **Terminal → Run Task...** and select
 - **Build project** to compile everything.
 - **Run DC3 on cacao** to create the suffix array for the included example.
 - **Check DC3 result** to run DC3 and verify its output.
-- **Run correctness checks** to compare Naive, Prefix Doubling, and DC3 on small inputs.
-- **Run planned benchmarks (3 algorithms)** to collect the selected experiment results.
+- **Run correctness checks** to test Prefix Doubling, DC3 and SA-IS against Naive and the checker.
+- **Run planned benchmarks (4 algorithms)** to collect the selected experiment results.
 - **Make plots from results** after the benchmark CSV has data.
 
 Task output appears inside VS Code. The existing “build active file” task is kept, but use “Build project” for the complete program because it needs all algorithm and I/O files linked together.
@@ -39,7 +42,7 @@ Task output appears inside VS Code. The existing “build active file” task is
 Usage:
 
 ```bash
-./build/sa_run <naive|pd|dc3> <input> [output]
+./build/sa_run <naive|pd|dc3|sais> <input> [output]
 ./build/sa_check <input> <sa_file>
 ```
 
@@ -97,7 +100,7 @@ are set by `ALGOS` at the top of the script.
 python3 scripts/benchmark.py
 ```
 
-By default this runs the planned scaling, alphabet-size, and text-type inputs for Naive, Prefix Doubling, and DC3. Naive is limited to random alphabet-4 scaling inputs up to 100,000 symbols. Use `--experiment scaling`, `--experiment alphabet`, or `--experiment text-type` to run one group. It writes `results/results.csv` (median of 5 runs per input and algorithm).
+By default this runs the planned scaling, alphabet-size, and text-type inputs for Naive, Prefix Doubling, DC3 and SA-IS. Naive is limited to random alphabet-4 scaling inputs up to 100,000 symbols. Use `--experiment scaling`, `--experiment alphabet`, or `--experiment text-type` to run one group. It writes `results/results.csv` (median of 5 runs per input and algorithm).
 
 ## Plot
 
