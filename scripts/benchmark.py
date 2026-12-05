@@ -11,7 +11,7 @@ import statistics
 import subprocess
 import sys
 
-ALGOS = ["naive", "pd", "dc3"]
+ALGOS = ["naive", "pd", "dc3", "sais"]
 RUNS = 5
 NAIVE_MAX_N = 100000
 TIMEOUT_SECONDS = 600

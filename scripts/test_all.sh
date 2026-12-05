@@ -8,8 +8,8 @@
 #   bash scripts/test_all.sh
 set -eu
 
-# Algorithms compared against naive. Add "sais" once it is implemented.
-ALGOS="pd dc3"
+# Algorithms compared against naive (naive itself is the reference).
+ALGOS="pd dc3 sais"
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 SA_RUN="$ROOT/build/sa_run"
