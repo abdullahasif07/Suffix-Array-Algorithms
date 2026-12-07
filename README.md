@@ -112,12 +112,14 @@ Saves plots to `plots/`.
 
 ## Machine specs
 
-- CPU: Apple M1
-- RAM: 8 GB
-- OS: macOS 27.2.1, arm64
+The results in `results/` and `plots/` were produced on:
+
+- CPU: Apple M3 (8 cores)
+- RAM: 16 GB
+- OS: macOS 26.5.1, arm64
 - Compiler: Apple clang 21.0.0 (`g++` command supplied by Command Line Tools)
 - C++ flags: `-O2 -std=c++17`
-- Python: 3.11.5
+- Python: 3.14.7, matplotlib 3.11.2
 
 ## Folder structure
 
