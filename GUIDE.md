@@ -110,6 +110,21 @@ python3 scripts/benchmark.py         # Step 4: measure time and memory
 python3 scripts/plot.py              # Step 5: draw the graphs
 ```
 
+**Shortcuts:** the Makefile has one short command per step, so you don't need to remember the
+script names:
+
+| Shortcut | Runs | Builds first? |
+|---|---|---|
+| `make` | compiles `sa_run` and `sa_check` | — |
+| `make inputs` | `python3 scripts/generate_inputs.py` | no |
+| `make test` | `bash scripts/test_all.sh` | yes |
+| `make benchmark` | `python3 scripts/benchmark.py` | yes |
+| `make plots` | `python3 scripts/plot.py` | no |
+| `make experiments` | all of the above, in order | yes |
+
+`make experiments` is the one-command version of the whole workflow. If the tests fail it stops
+there, so a broken algorithm is never benchmarked.
+
 Run them from the project folder. Each step needs the one before it. If step 3 fails, **stop and
 fix the algorithm** before benchmarking: timing a wrong algorithm is meaningless.
 

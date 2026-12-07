@@ -15,7 +15,7 @@ endif
 ALGOS = src/naive.cpp src/prefix_doubling.cpp src/dc3.cpp src/sais.cpp
 HEADERS = include/sa.h include/io.h
 
-.PHONY: all clean
+.PHONY: all clean inputs test benchmark plots experiments
 
 all: build/sa_run build/sa_check
 
@@ -29,3 +29,29 @@ build/sa_check: tools/check.cpp src/io.cpp $(HEADERS)
 
 clean:
 	rm -rf build out
+
+# ---------------------------------------------------------------------------
+# Shortcuts for the experiment workflow (see GUIDE.md).
+#   make inputs       create all input texts in data/
+#   make test         build, then check every algorithm is correct
+#   make benchmark    build, then time all algorithms -> results/results.csv
+#   make plots        draw graphs from results.csv -> plots/
+#   make experiments  do everything above, in order (stops if a test fails)
+# ---------------------------------------------------------------------------
+inputs:
+	python3 scripts/generate_inputs.py
+
+test: all
+	bash scripts/test_all.sh
+
+benchmark: all
+	python3 scripts/benchmark.py
+
+plots:
+	python3 scripts/plot.py
+
+experiments: all
+	python3 scripts/generate_inputs.py
+	bash scripts/test_all.sh
+	python3 scripts/benchmark.py
+	python3 scripts/plot.py
