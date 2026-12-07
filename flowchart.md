@@ -1,4 +1,6 @@
-I added the shortcuts to the [Makefile](Makefile) and to the guide. I haven't committed them yet.
+# Workflow Flowchart
+
+How to run the whole project, which file each step runs, and what it does. For more detail see [GUIDE.md](GUIDE.md).
 
 ## Makefile shortcuts
 
@@ -13,8 +15,6 @@ I added the shortcuts to the [Makefile](Makefile) and to the guide. I haven't co
 | `make clean` | deletes `build/` and `out/` | — |
 
 The only command you actually need is **`make experiments`**, after installing matplotlib once. If the tests fail it stops right there, so wrong results can never reach the benchmark. The individual shortcuts are for redoing just one step, for example `make plots` after a change to the graphs.
-
-I checked every shortcut with `make -n`, which prints what would run without running it. All of them call the right scripts in the right order.
 
 ## Flowchart
 
@@ -83,8 +83,8 @@ I checked every shortcut with `make -n`, which prints what would run without run
 └────────────────────────────────────────────────────────────────────────┘
                                     │
                                     ▼
-              You by hand: write surprises in notes.md, update
-              README "Machine specs" to your Mac, use plots in report/
+              By hand: write surprises in notes.md, check README
+              "Machine specs" match this machine, use plots in report/
 ```
 
 Steps 1–5 together are exactly what `make experiments` runs.
