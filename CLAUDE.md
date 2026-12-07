@@ -70,6 +70,10 @@ python3 scripts/plot.py
 - Memory: peak RSS via `getrusage` minus RSS after loading the input. `ru_maxrss` is KB on Linux, bytes on macOS.
 - Each benchmark run is a separate process; report the median of 5 runs.
 - Naive only up to n = 10^5. Sizes range 10^3 to 10^7.
+- Decided Dec 7: Naive is NOT run on larger inputs. The report and slides instead give estimated
+  times for n = 10^6 (fib ~6 min, aaaa ~10 min, periodic ~1 h per run), extrapolated from
+  measurements at 3×10^4 and 10^5 (time grows ~n²). Always label these as estimates, not
+  measurements. Full reasoning and numbers: notes.md, section "Naive: why we stop at n = 100,000".
 
 ## Experiments
 1. Scaling: random text, alphabet size 4, n = 10^3..10^7 (RQ1)
