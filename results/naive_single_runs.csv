@@ -1,0 +1,12 @@
+algorithm,input,n,time_ms
+naive,aaaa_n30000.txt,30000,460.685
+naive,aaaa_n100000.txt,100000,5176.778
+naive,periodic_n30000.txt,30000,2533.775
+naive,periodic_n100000.txt,100000,32269.571
+naive,fib_n30000.txt,30000,287.363
+naive,fib_n100000.txt,100000,3232.474
+naive,random_s4_n1000000.txt,1000000,160.215
+naive,random_s4_n10000000.txt,10000000,2447.562
+naive,random_s2_n1000000.txt,1000000,231.521
+naive,random_s26_n1000000.txt,1000000,107.734
+naive,random_s256_n1000000.txt,1000000,89.099

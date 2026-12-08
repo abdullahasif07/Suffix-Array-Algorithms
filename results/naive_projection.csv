@@ -1,0 +1,6 @@
+text,n,projected_time_ms,projected_minutes
+random_s4,1000000,177.5,0.00
+random_s4,10000000,2415.9,0.04
+aaaa,1000000,621213.4,10.35
+periodic,1000000,3872348.5,64.54
+fib,1000000,387896.9,6.46
