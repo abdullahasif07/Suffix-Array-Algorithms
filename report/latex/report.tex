@@ -1,0 +1,476 @@
+% An Experimental Comparison of Suffix Array Construction Algorithms
+% CP600 Practical Algorithm Design -- course project report (IEEE conference format)
+% Compile with pdflatex (e.g. on Overleaf): upload this folder, including figures/.
+\documentclass[conference]{IEEEtran}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{cite}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+\newcommand{\T}[1]{\texttt{#1}}
+
+\begin{document}
+
+\title{An Experimental Comparison of Suffix Array Construction Algorithms: Naive Sorting, Prefix Doubling, DC3 and SA-IS}
+
+\author{\IEEEauthorblockN{Muhammad Abdullah and Sakina Salim Sayed}
+\IEEEauthorblockA{CP600 Practical Algorithm Design --- Course Project Report\\
+December 2026}}
+
+\maketitle
+
+\begin{abstract}
+A suffix array lists the starting positions of all suffixes of a text in lexicographic order and is the core index behind fast pattern search, the Burrows--Wheeler transform and modern DNA read aligners. Many construction algorithms exist, with very different theoretical guarantees and practical behaviour. We implemented four of them in C++17 behind one shared interface---a naive sorting baseline, Prefix Doubling (Manber \& Myers) with radix sort, the recursive DC3/skew algorithm (K\"arkk\"ainen \& Sanders) and induced sorting SA-IS (Nong, Zhang \& Chan)---and evaluated them experimentally. All implementations were verified against the naive result and with an independent linear-time checker. We measured construction time and additional peak memory on synthetic random texts (alphabet sizes 2, 4, 26 and 256), synthetic repetitive texts and real English and DNA from the Pizza\&Chili corpus, for lengths from $10^3$ to $10^7$ symbols, reporting the median of five separate runs. SA-IS was the fastest algorithm from $10^5$ symbols upwards and on every $10^6$-symbol text; at $10^7$ symbols it was $1.9\times$ faster than DC3 and $3.1\times$ faster than Prefix Doubling while using the least memory of the three. Prefix Doubling was fastest on the smallest inputs, but its running time depended strongly on the text: it was 3.4--$4.2\times$ slower on repetitive texts and 47\% faster with alphabet 256 than with alphabet 2, matching a simple analysis of the number of doubling rounds. DC3 was the most stable across text types. Naive sorting grew quadratically on repetitive text, with extrapolated single-run times of minutes to an hour at $10^6$ symbols. All algorithms slowed down per symbol at $10^7$ symbols, an effect of the memory hierarchy that asymptotic bounds do not capture.
+\end{abstract}
+
+\begin{IEEEkeywords}
+suffix array, suffix sorting, prefix doubling, DC3, skew algorithm, SA-IS, induced sorting, string algorithms, algorithm engineering, experimental evaluation
+\end{IEEEkeywords}
+
+% =====================================================================
+\section{Introduction}
+
+\subsection{Problem definition}
+Let $T = T[0..n-1]$ be a text of length $n$ over an ordered alphabet $\Sigma$. The $i$-th suffix of $T$ is the string $T[i..n-1]$. The \emph{suffix array} SA of $T$ is the permutation of $\{0,\dots,n-1\}$ that lists the starting positions of all suffixes in increasing lexicographic order, so that $T[\mathrm{SA}[0]..] < T[\mathrm{SA}[1]..] < \dots < T[\mathrm{SA}[n-1]..]$~\cite{manber1993}. When one suffix is a prefix of another, the shorter one is smaller. Table~\ref{tab:cacao} shows the suffix array of the word \T{cacao}, our running example.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Suffix array of $T = \T{cacao}$ ($n = 5$).}
+\label{tab:cacao}
+\begin{tabular}{ccl}
+\toprule
+Rank $r$ & SA$[r]$ & Suffix $T[\mathrm{SA}[r]..]$ \\
+\midrule
+0 & 1 & \T{acao} \\
+1 & 3 & \T{ao} \\
+2 & 0 & \T{cacao} \\
+3 & 2 & \T{cao} \\
+4 & 4 & \T{o} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The \emph{suffix array construction problem} (suffix sorting) is to compute SA from $T$. It is a sorting problem, but an unusual one: the $n$ keys are overlapping strings of total length $\Theta(n^2)$, so a general-purpose comparison sort can be very expensive, while specialised algorithms run in linear time.
+
+\subsection{Motivation}
+Because all suffixes are sorted, all occurrences of a pattern $P$ of length $m$ occupy one contiguous block of SA, which binary search finds with $O(m \log n)$ character comparisons~\cite{manber1993,gusfield1997}. For example, the occurrences of \T{ss} in \T{mississippi} are the two adjacent suffixes \T{ssippi} and \T{ssissippi}, found in about $\log_2 11 \approx 4$ steps. Suffix arrays are a space-efficient alternative to suffix trees~\cite{weiner1973,ukkonen1995} and the basis of the Burrows--Wheeler transform (BWT) used in compression~\cite{burrows1994} and of the FM-index~\cite{ferragina2000}. The FM-index in turn is the core of widely used DNA read aligners such as BWA~\cite{li2009} and Bowtie~\cite{langmead2009}, which match hundreds of millions of short reads against a reference genome of about 3.1 billion bases. Genomes are highly repetitive---roughly half of the human genome is repeated sequence~\cite{lander2001}---and repetitive input is exactly where simple construction methods become slow. Construction speed and memory therefore matter in practice: at genome scale even a few bytes per symbol amount to tens of gigabytes.
+
+\subsection{Objectives and research questions}
+We implement four construction algorithms with different design principles and compare them experimentally on a common, verified code base, addressing three research questions:
+\begin{itemize}
+\item \textbf{RQ1:} How does construction time scale with $n$, and does it match the theoretical complexity?
+\item \textbf{RQ2:} Does the type of text (random, repetitive, natural language, DNA) or the alphabet size affect performance?
+\item \textbf{RQ3:} How do the algorithms compare in time and memory, and where are the crossover points?
+\end{itemize}
+Section~\ref{sec:background} reviews related work, Section~\ref{sec:model} describes the algorithms and experimental design, Section~\ref{sec:results} presents correctness checks, complexity analysis and results, Section~\ref{sec:discussion} discusses them and Section~\ref{sec:conclusion} concludes.
+
+% =====================================================================
+\section{Background and Related Work}
+\label{sec:background}
+
+\subsection{Suffix trees and suffix arrays}
+The suffix tree, a compacted trie of all suffixes, was introduced by Weiner~\cite{weiner1973} and can be built in linear time, e.g.\ online by Ukkonen's algorithm~\cite{ukkonen1995}. It supports many string problems efficiently~\cite{gusfield1997} but typically needs 10--20 bytes per symbol or more. Manber and Myers~\cite{manber1993} introduced the suffix array as a simpler, more compact alternative that, possibly with a longest-common-prefix (LCP) array~\cite{kasai2001}, supports most of the same queries.
+
+\subsection{Prefix doubling}
+Manber and Myers also gave the first efficient construction algorithm~\cite{manber1993}. Suffixes are first sorted by their first character; in each round the order by the first $2k$ characters is obtained from the order by the first $k$ by sorting pairs of ranks (rank of $i$, rank of $i+k$). With radix sort each round takes $O(n)$ time and at most $\lceil \log_2 n \rceil$ rounds are needed, giving $O(n \log n)$. Larsson and Sadakane~\cite{larsson2007} improved its practical performance by skipping suffixes whose rank is already final.
+
+\subsection{Recursive linear-time algorithms}
+In 2003 three groups independently published linear-time direct constructions~\cite{karkkainen2003,kim2005,ko2005}. The DC3 or \emph{skew} algorithm of K\"arkk\"ainen and Sanders~\cite{karkkainen2003,karkkainen2006} recursively sorts the suffixes at positions $i \bmod 3 \neq 0$, uses them to sort the remaining third with one radix-sort pass, and merges the two lists in linear time; $T(n) = T(2n/3) + O(n) = O(n)$. Kim et al.~\cite{kim2005} proposed a related odd/even recursion with a more complex merge.
+
+\subsection{Induced sorting}
+Ko and Aluru~\cite{ko2005} introduced classifying suffixes into two types and \emph{inducing} the order of one type from the sorted other type. Nong, Zhang and Chan~\cite{nong2011} refined this into SA-IS. Each position is S-type (its suffix is smaller than the next suffix) or L-type (larger); the leftmost S-type positions of each run, the LMS positions, number at most $n/2$. SA-IS sorts the LMS substrings by induced sorting, names them, recurses on the reduced string if names are not unique, and induces the order of all suffixes from the sorted LMS suffixes with two linear scans; $T(n) \le T(n/2) + O(n) = O(n)$. SA-IS is among the fastest practical construction algorithms.
+
+\subsection{Surveys and experimental studies}
+Puglisi, Smyth and Turpin~\cite{puglisi2007} classify construction algorithms into prefix-doubling, recursive and induced-copying families and compare many implementations, emphasising that practical performance depends on the input and on memory behaviour. Ferragina et al.~\cite{ferragina2009} built the Pizza\&Chili corpus~\cite{pizzachili} of real texts as a testbed for text indexes; we use its English and DNA collections. Burkhardt and K\"arkk\"ainen~\cite{burkhardt2003} describe a linear-time suffix array checker, which our checker follows.
+
+% =====================================================================
+\section{System Model and Problem Description}
+\label{sec:model}
+
+\subsection{Input model and shared interface}
+Input files are read exactly as stored, in binary mode. Each byte $c$ becomes the integer $c+1$, so symbols lie in $1..256$ and 0 is free to act as a sentinel. All algorithms share the C++ signature \T{vector<int> sa\_xxx(const vector<int>\& text)}. The input has no sentinel; an algorithm that needs one appends it internally and removes it from the result. The output is the 0-based suffix array of length $n$ (for \T{cacao}: \T{1 3 0 2 4}). Positions are 32-bit \T{int}s, limiting texts to about $2.1\times10^9$ symbols.
+
+\subsection{Algorithms studied}
+\textbf{Naive sorting.} The array $0..n-1$ is sorted with \T{std::sort} and a comparator that compares two suffixes character by character. Sorting performs $O(n \log n)$ comparisons, each costing $O(\mathrm{lcp}(i,j)+1)$. On random text the expected lcp is $O(\log_\sigma n)$, but on repetitive text it can be $\Theta(n)$, giving a worst case of $O(n^2 \log n)$. It sorts in place and needs only the output array.
+
+\textbf{Prefix Doubling.} Following~\cite{manber1993}, the rank of suffix $i$ starts as $T[i]$. In the round with step $k = 1, 2, 4, \dots$ each suffix is described by the pair $(\mathrm{rank}[i], \mathrm{rank}[i+k])$, with 0 past the end. The pairs are sorted with two stable counting-sort passes, least significant key first, i.e.\ a radix sort~\cite{cormen2009}; equal pairs receive equal new ranks; and the algorithm stops when all ranks are distinct. Each round costs $O(n)$. After the round with step $k$ suffixes are ordered by their first $2k$ characters, so about $\lfloor \log_2 L \rfloor + 1$ rounds are needed, where $L$ is the length of the longest repeated substring: $O(n \log L)$ time, at most $O(n \log n)$.
+
+\textbf{DC3 (skew).} The text is padded with three 0s. The sample positions $i \bmod 3 \neq 0$ are radix-sorted by their character triples and named; if the names are not unique the algorithm recurses on the reduced string (length $\approx 2n/3$). The mod-0 suffixes are sorted by one counting-sort pass using the sample ranks, and the two lists are merged by comparing pairs or triples of characters and ranks~\cite{karkkainen2003}. Time is $O(n)$.
+
+\textbf{SA-IS.} A sentinel 0 is appended. Positions are classified as S- or L-type in one right-to-left scan and LMS positions are collected. Induced sorting places the LMS positions at the ends of their character buckets, then fills in L-type suffixes left to right and S-type suffixes right to left. This sorts the LMS substrings, which are named; if two are equal the algorithm recurses on the reduced string (length $\le n/2$). A final induced sort with the correctly ordered LMS suffixes yields the suffix array, from which the sentinel is removed~\cite{nong2011}. Time is $O(n)$. Table~\ref{tab:algos} summarises the four algorithms.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Summary of the algorithms studied.}
+\label{tab:algos}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llll}
+\toprule
+Algorithm & Technique & Worst-case time & Recursion \\
+\midrule
+Naive & comparison sort & $O(n^2 \log n)$ & no \\
+Prefix Doubling~\cite{manber1993} & rank doubling + radix & $O(n \log n)$ & no \\
+DC3~\cite{karkkainen2003} & sampling + merge & $O(n)$ & on $\approx 2n/3$ \\
+SA-IS~\cite{nong2011} & induced sorting & $O(n)$ & on $\le n/2$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Implementation and tools}
+All code is C++17 in a deliberately simple style (plain \T{int} and \T{vector<int>}, no external libraries), compiled with \T{g++ -O2}. The program \T{sa\_run} runs one algorithm on one file, measures it and prints a CSV line \T{algorithm,input,n,time\_ms,peak\_extra\_mb}; \T{sa\_check} verifies a suffix array. Scripts generate the inputs, run the tests, run the benchmark and plot the results; \T{make experiments} runs the whole pipeline and stops if a test fails.
+
+\subsection{Experimental design}
+\textbf{Platform.} All measurements were taken on an Apple M3 (8 cores) with 16\,GB RAM, macOS 26.5.1 (arm64), Apple clang 21.0.0 with \T{-O2 -std=c++17}, and Python 3.14.7 with matplotlib 3.11.2.
+
+\textbf{Measurements.} Each measurement runs \T{sa\_run} as a fresh process. It loads the input, records the peak resident set size (\T{getrusage}, \T{ru\_maxrss}) as a baseline, times only the algorithm call with \T{std::chrono::steady\_clock}, and reports the extra peak memory as the peak afterwards minus the baseline. File I/O is not timed. A separate process per run is necessary because \T{ru\_maxrss} is a process-wide high-water mark. Each input/algorithm pair is run five times and the \emph{median} time and memory are reported. Memory is in MB of $2^{20}$ bytes and includes the output array.
+
+\textbf{Inputs.} A generator with a fixed seed creates 39 texts (Table~\ref{tab:inputs}). English and DNA are the first $10^6$ and $10^7$ bytes of the 50\,MB Pizza\&Chili collections~\cite{pizzachili}, keeping only A, C, G, T for DNA.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Input texts created by the generator.}
+\label{tab:inputs}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llcl}
+\toprule
+Name & Content & $\sigma$ & Lengths \\
+\midrule
+\T{random\_s$\sigma$} & random bytes & 2, 4, 26, 256 & $10^3..10^7$ \\
+\T{aaaa} & \T{aaaa\dots} & 1 & $10^3..10^7$ \\
+\T{periodic} & \T{abcabc\dots} & 3 & $10^3..10^7$ \\
+\T{fib} & Fibonacci word & 2 & $10^3..10^7$ \\
+\T{english} & Pizza\&Chili English & $\le 256$ & $10^6$, $10^7$ \\
+\T{dna} & Pizza\&Chili DNA & 4 & $10^6$, $10^7$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Experiments.} Each experiment varies one factor (Table~\ref{tab:experiments}). Together they use 13 distinct files. Prefix Doubling, DC3 and SA-IS run on all 13; naive runs only on random $\sigma=4$ text up to $n=10^5$ because of its quadratic worst case (Section~\ref{sec:naive}). This gives 42 input/algorithm pairs and 210 runs.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Experiments and research questions.}
+\label{tab:experiments}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lll}
+\toprule
+Experiment & Inputs & RQ \\
+\midrule
+E1 Scaling & random, $\sigma=4$, $n=10^3..10^7$ & RQ1, RQ3 \\
+E2 Alphabet & random, $n=10^6$, $\sigma=2,4,26,256$ & RQ2 \\
+E3 Text type & $n=10^6$: 6 text types & RQ2 \\
+E4 Memory & all of the above & RQ3 \\
+E5 Crossovers & data of E1 & RQ3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =====================================================================
+\section{Analysis and Results}
+\label{sec:results}
+
+\subsection{Correctness}
+Correctness was established before any timing. (i)~The test script runs Prefix Doubling, DC3 and SA-IS on 28 small inputs and requires output identical to naive: six edge cases (empty text, one character, \T{cacao}, \T{banana}, \T{mississippi}, all 256 byte values), 16 random texts ($\sigma = 2,4,26,256$ at lengths 10 to $10^4$) and six structured texts. (ii)~On 8 larger inputs (random, \T{aaaa} and Fibonacci at $10^5$ and $10^6$, English and DNA 1\,MB) each output is verified by \T{sa\_check}; the checker also accepted all 42 benchmarked pairs. (iii)~The checker must reject a deliberately wrong array.
+
+The checker follows~\cite{burkhardt2003}: it verifies that SA is a permutation, computes the inverse array rank (empty suffix: $-1$), and for each adjacent pair $l = \mathrm{SA}[r-1]$, $s = \mathrm{SA}[r]$ requires $T[l] < T[s]$, or $T[l] = T[s]$ and $\mathrm{rank}[l+1] < \mathrm{rank}[s+1]$. By induction on suffix length this implies that SA is sorted, in $O(n)$ time even on repetitive text. All tests passed.
+
+\subsection{Complexity analysis}
+Table~\ref{tab:complexity} compares the predicted and measured space. For Prefix Doubling, the measured 24.0 bytes per symbol matches its six arrays of $n$ integers almost exactly.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Time and measured extra memory (random, $\sigma = 4$).}
+\label{tab:complexity}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{llr}
+\toprule
+Algorithm & Expected time, random text & Bytes/symbol \\
+\midrule
+Naive & $O(n \log n \cdot \log_\sigma n)$ & 4.1 ($n=10^5$) \\
+Prefix Doubling & $O(n \log\log_\sigma n)$ & 24.0 ($n=10^7$) \\
+DC3 & $O(n)$ & 25.7 ($n=10^7$) \\
+SA-IS & $O(n)$ & 20.8 ($n=10^7$) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The number of doubling rounds explains much of Prefix Doubling's behaviour. For random text over $\sigma$ symbols the longest repeat is about $2\log_\sigma n$. For $n = 10^6$ this predicts about 3 rounds for $\sigma = 256$ ($L \approx 5$), 5 for $\sigma = 4$ ($L \approx 20$) and 6 for $\sigma = 2$ ($L \approx 40$). For \T{aaaa} and periodic text $L \approx n$, so about $\log_2 10^6 \approx 20$ rounds are needed. These ratios ($2\times$ between $\sigma = 2$ and 256; about $4\times$ between repetitive and random $\sigma=4$ text) are close to the measured time ratios below.
+
+For SA-IS the recursion depends on the LMS positions. In \T{aaaa\dots} every position except the sentinel is L-type, so the only LMS position is the sentinel and there is no recursion, which explains why SA-IS is fastest on this input. DC3 always recurses on about $2n/3$ positions regardless of the text, which explains its stable running time.
+
+\subsection{RQ1: Scaling with text length}
+Table~\ref{tab:scaling} and Fig.~\ref{fig:scaling} show the results on random $\sigma=4$ text; Table~\ref{tab:pertime} gives the time per symbol and the growth factor per tenfold increase of $n$ (ideal: 10 for $O(n)$, about 12 for $O(n\log n)$).
+
+\begin{table}[t]
+\centering
+\small
+\caption{Median time (ms) on random text, $\sigma = 4$ (E1).}
+\label{tab:scaling}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{rrrrr}
+\toprule
+$n$ & Naive & Prefix D. & DC3 & SA-IS \\
+\midrule
+$10^3$ & 0.071 & \textbf{0.025} & 0.034 & 0.039 \\
+$10^4$ & 0.987 & \textbf{0.233} & 0.331 & 0.345 \\
+$10^5$ & 12.326 & 3.471 & 3.593 & \textbf{3.118} \\
+$10^6$ & --- & 48.183 & 38.269 & \textbf{30.959} \\
+$10^7$ & --- & 1505.814 & 910.197 & \textbf{488.537} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{runtime_scaling.png}
+\caption{Median construction time versus $n$ on random text, $\sigma = 4$ (log--log).}
+\label{fig:scaling}
+\end{figure}
+
+\begin{table*}[t]
+\centering
+\caption{Time per symbol (ns) and growth factor for each tenfold increase of $n$ (random, $\sigma = 4$).}
+\label{tab:pertime}
+\begin{tabular}{rrrrrrrrr}
+\toprule
+& \multicolumn{4}{c}{Time per symbol (ns)} & \multicolumn{4}{c}{Growth from previous $n$} \\
+\cmidrule(lr){2-5}\cmidrule(lr){6-9}
+$n$ & Naive & PD & DC3 & SA-IS & Naive & PD & DC3 & SA-IS \\
+\midrule
+$10^3$ & 71.0 & 25.0 & 34.0 & 39.0 & --- & --- & --- & --- \\
+$10^4$ & 98.7 & 23.3 & 33.1 & 34.5 & 13.9 & 9.3 & 9.7 & 8.8 \\
+$10^5$ & 123.3 & 34.7 & 35.9 & 31.2 & 12.5 & 14.9 & 10.9 & 9.0 \\
+$10^6$ & --- & 48.2 & 38.3 & 31.0 & --- & 13.9 & 10.7 & 9.9 \\
+$10^7$ & --- & 150.6 & 91.0 & 48.9 & --- & 31.3 & 23.8 & 15.8 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{time_per_symbol.png}
+\caption{Median time per symbol ($\mathrm{ms}/n$) on random text, $\sigma = 4$. A flat line indicates linear time.}
+\label{fig:pertime}
+\end{figure}
+
+Up to $10^6$ symbols the measurements agree with the theory (Fig.~\ref{fig:pertime}). SA-IS is closest to linear: about 31\,ns per symbol between $10^5$ and $10^6$ (growth 9.9). DC3 grows slightly faster (10.7--10.9). Prefix Doubling's time per symbol rises from 23 to 48\,ns (growth 13.9--14.9), as expected when the number of rounds grows with $n$. Naive grows by 12.5--13.9 per tenfold increase on random text, consistent with $O(n \log n)$ comparisons of slowly growing length.
+
+From $10^6$ to $10^7$ all fast algorithms grow far more than predicted: $31.3\times$ (Prefix Doubling), $23.8\times$ (DC3) and $15.8\times$ (SA-IS). At $10^7$ their working sets are 200--245\,MB, far beyond the CPU caches, and their accesses are largely random, so cache misses dominate---a cost asymptotic operation counts do not model~\cite{hennessy2017}. SA-IS, whose induced-sorting scans are partly sequential, is affected least.
+
+\subsection{RQ2: Alphabet size}
+\begin{table}[t]
+\centering
+\small
+\caption{Median time (ms), random text, $n = 10^6$ (E2).}
+\label{tab:alphabet}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{rrrrr}
+\toprule
+$\sigma$ & Prefix D. & DC3 & SA-IS & SA-IS lead \\
+\midrule
+2 & 57.264 & 43.642 & \textbf{32.549} & 25.4\% \\
+4 & 48.183 & 38.269 & \textbf{30.959} & 19.1\% \\
+26 & 43.187 & 29.830 & \textbf{29.037} & 2.7\% \\
+256 & 30.207 & 33.089 & \textbf{29.433} & 2.6\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{alphabet_size.png}
+\caption{Median time per alphabet size, random text, $n = 10^6$.}
+\label{fig:alphabet}
+\end{figure}
+
+SA-IS was fastest at every alphabet size and varied by only about 10\% (Table~\ref{tab:alphabet}, Fig.~\ref{fig:alphabet}). Prefix Doubling was most sensitive: 47\% faster with $\sigma = 256$ than with $\sigma = 2$, in line with the predicted 6 versus 3 rounds. At $\sigma = 256$ it even beat DC3, the only $10^6$-symbol input where this happened. DC3 became faster up to $\sigma = 26$ and slightly slower at 256. With large alphabets the top algorithms were within 3\%, whereas SA-IS led by 19--25\% with small alphabets.
+
+\subsection{RQ2: Text type}
+\begin{table}[t]
+\centering
+\small
+\caption{Median time (ms) by text type, $n = 10^6$ (E3).}
+\label{tab:texttype}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrr}
+\toprule
+Text & Prefix D. & DC3 & SA-IS & PD/SA-IS \\
+\midrule
+random, $\sigma=4$ & 48.183 & 38.269 & \textbf{30.959} & $1.6\times$ \\
+\T{aaaa\dots} & 164.475 & 35.457 & \textbf{9.571} & $17.2\times$ \\
+periodic & 161.615 & 34.413 & \textbf{11.488} & $14.1\times$ \\
+Fibonacci & 200.529 & 37.950 & \textbf{20.024} & $10.0\times$ \\
+English & 80.308 & 48.771 & \textbf{25.928} & $3.1\times$ \\
+DNA & 98.365 & 50.129 & \textbf{31.214} & $3.2\times$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{text_type.png}
+\caption{Median time per text type, $n = 10^6$ (``repetitive'' is \T{aaaa\dots}). Bar colours differ from the line plots.}
+\label{fig:texttype}
+\end{figure}
+
+Text structure mattered much more than alphabet size (Table~\ref{tab:texttype}, Fig.~\ref{fig:texttype}). SA-IS was fastest on all six texts. Prefix Doubling was 3.4--$4.2\times$ slower on the synthetic repetitive texts than on random text, consistent with the roughly fourfold increase in rounds. DC3 was the most stable (34--50\,ms), slightly faster on repetitive texts and slowest on real text. SA-IS became \emph{faster} on repetitive text (9.6\,ms on \T{aaaa}), since such texts have few LMS positions. Real DNA and random $\sigma=4$ text share the alphabet and isolate the effect of structure: Prefix Doubling was $2.0\times$ and DC3 $1.3\times$ slower on real DNA, while SA-IS took the same time (31.2 vs 31.0\,ms).
+
+\subsection{Naive sorting on repetitive text}
+\label{sec:naive}
+To quantify why naive was limited to $n = 10^5$, we timed single runs on repetitive texts (Table~\ref{tab:naive}). A $3.3\times$ longer input took 11.2--$12.7\times$ longer, close to $3.3^2 \approx 11$, confirming quadratic growth. Extrapolating by $10^2$ plus the logarithmic factor ($\approx 115\times$) gives \emph{estimated} single-run times at $n = 10^6$ of about 6\,min (Fibonacci), 10\,min (\T{aaaa}) and 1\,h (periodic), versus 0.16\,s measured on random text. Running naive on all 13 benchmark inputs would take an estimated 6--7 hours. These are estimates, not measurements.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Naive on repetitive text: measured single runs and estimate.}
+\label{tab:naive}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrr}
+\toprule
+Text & $3\times10^4$ & $10^5$ & Growth & Est.\ $10^6$ \\
+\midrule
+\T{aaaa} & 0.46\,s & 5.2\,s & $11.2\times$ & $\sim$10\,min \\
+Fibonacci & 0.29\,s & 3.2\,s & $11.2\times$ & $\sim$6\,min \\
+periodic & 2.5\,s & 32.3\,s & $12.7\times$ & $\sim$1\,h \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{RQ3: Memory and crossover points}
+\begin{table}[t]
+\centering
+\small
+\caption{Median extra peak memory (MB).}
+\label{tab:memory}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lrrrr}
+\toprule
+Input & Naive & Prefix D. & DC3 & SA-IS \\
+\midrule
+random, $n=10^5$ & \textbf{0.391} & 2.344 & 2.281 & 2.391 \\
+random, $n=10^6$ & --- & 23.062 & 26.516 & \textbf{21.062} \\
+random, $n=10^7$ & --- & 229.031 & 244.906 & \textbf{198.062} \\
+\T{aaaa}, $10^6$ & --- & 23.062 & 26.422 & \textbf{11.672} \\
+periodic, $10^6$ & --- & 23.062 & 26.469 & \textbf{19.781} \\
+Fibonacci, $10^6$ & --- & 23.062 & 26.438 & \textbf{22.641} \\
+English, $10^6$ & --- & 23.062 & 27.594 & \textbf{21.891} \\
+DNA, $10^6$ & --- & 23.062 & 27.391 & \textbf{20.875} \\
+$\sigma=256$, $10^6$ & --- & \textbf{23.062} & 25.969 & 25.156 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.95\columnwidth]{memory_random.png}
+\caption{Median extra peak memory versus $n$, random text, $\sigma = 4$.}
+\label{fig:memory}
+\end{figure}
+
+Naive used by far the least memory, about 4 bytes per symbol---only the output array, since it sorts in place (Table~\ref{tab:memory}, Fig.~\ref{fig:memory}). Among the fast algorithms SA-IS used the least memory on every input of $10^6$ symbols or more except $\sigma = 256$, and DC3 the most; at $10^5$ the three were within 0.11\,MB. Prefix Doubling used exactly 23.062\,MB on every $10^6$-symbol input because its array sizes do not depend on the text, while SA-IS ranged from 11.7\,MB (\T{aaaa}, no recursion) to 25.2\,MB ($\sigma=256$), because its LMS lists and recursive subproblem depend on the text. At large $n$, SA-IS was both the fastest and the most memory-efficient fast algorithm; the only real time--memory trade-off is with naive.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Crossover points on random text, $\sigma = 4$ (E5).}
+\label{tab:crossover}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{ll}
+\toprule
+Crossover & Between \\
+\midrule
+SA-IS overtakes Prefix Doubling & $10^4$ and $10^5$ \\
+SA-IS overtakes DC3 & $10^4$ and $10^5$ \\
+DC3 overtakes Prefix Doubling & $10^5$ and $10^6$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The crossovers (Table~\ref{tab:crossover}) are bracketed by the tested sizes. Below $10^4$ Prefix Doubling was fastest, but all times there are below 0.5\,ms and differ by microseconds.
+
+% =====================================================================
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Interpretation of results}
+\textbf{RQ1.} The linear-time algorithms behaved linearly up to $10^6$ symbols, Prefix Doubling showed the extra logarithmic growth of its rounds, and naive was competitive only because random text keeps comparisons short. Theory predicts the \emph{ordering} at large $n$ correctly, but not the sharp slowdown at $10^7$, where cache misses rather than operation counts dominate. Algorithms with more sequential access, such as SA-IS, cope better, in line with~\cite{puglisi2007}.
+
+\textbf{RQ2.} Alphabet size and text type act mainly through one quantity: how long suffixes remain tied. Prefix Doubling's time follows its number of rounds, which grows with the longest repeat; this explains both its speed-up with large alphabets and its slowdown on repetitive and real text. DC3 always recurses on two-thirds of the input, so its time is nearly text-independent. SA-IS's work depends on the LMS positions, which are few in highly repetitive text, so it becomes faster where the others become slower. Naive is the extreme case, growing quadratically.
+
+\textbf{RQ3.} No algorithm wins at every size: Prefix Doubling won below about $10^4$--$10^5$ symbols and SA-IS above. For application-relevant sizes SA-IS dominated in both time and memory; DC3's advantage is predictability.
+
+\subsection{Observations}
+Periodic text, not \T{aaaa}, was the worst case for naive sorting (32\,s vs 5\,s at $10^5$). We did not investigate the cause in depth; a plausible factor is that the comparisons made by \T{std::sort} depend on the initial key order, which for \T{aaaa} is exactly the reverse of the sorted order. Prefix Doubling's memory is constant for a given $n$, whereas SA-IS's varies by a factor of two across texts. Real texts behaved between random and synthetic repetitive texts (Prefix Doubling 1.7--$2.0\times$ slower than on random text).
+
+\subsection{Limitations}
+All measurements come from one machine; other caches, memory systems or compilers could shift absolute times and crossovers. Each condition used one input and only medians were stored, so run-to-run variation is not reported. Crossovers are only bracketed by powers of ten. Naive figures beyond $10^5$ on repetitive text are extrapolated. \T{ru\_maxrss} has page granularity and the baseline includes a temporary file copy (about $n$ bytes), so extra memory may be underestimated by up to about one byte per symbol. Our implementations favour readability over low-level optimisation, so tuned libraries may rank differently. Genome-scale texts ($>2.1\times10^9$ symbols) would need 64-bit positions and roughly twice the memory.
+
+% =====================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+We implemented naive sorting, Prefix Doubling, DC3 and SA-IS behind one interface, verified them with a test suite and a linear-time checker, and compared them on random, repetitive and real texts of up to $10^7$ symbols. SA-IS was the best overall: fastest from $10^5$ symbols upwards and on every $10^6$-symbol text and alphabet, closest to linear scaling, and the most memory-efficient fast algorithm; at $10^7$ symbols it was $1.9\times$ faster than DC3 and $3.1\times$ faster than Prefix Doubling. Prefix Doubling was fastest on small inputs and competitive with large alphabets but 3.4--$4.2\times$ slower on repetitive text, as predicted by its number of rounds. DC3 was the most predictable. Naive sorting needs the least memory but is impractical beyond about $10^5$ symbols on repetitive text. Asymptotic bounds predicted the ordering of the algorithms but not the per-symbol slowdown at $10^7$ symbols caused by the memory hierarchy.
+
+Future work includes measuring more sizes between $10^4$ and $10^6$ to locate the crossovers precisely, repeating the experiments with several inputs per condition and on other machines, comparing with optimised libraries and improved prefix doubling~\cite{larsson2007}, computing the LCP array~\cite{kasai2001} and pattern search on top of the suffix array, and supporting 64-bit positions and external or parallel construction for genome-scale data.
+
+% =====================================================================
+\begin{thebibliography}{99}
+
+\bibitem{manber1993} U.~Manber and G.~Myers, ``Suffix arrays: A new method for on-line string searches,'' \emph{SIAM J. Comput.}, vol.~22, no.~5, pp.~935--948, 1993.
+
+\bibitem{gusfield1997} D.~Gusfield, \emph{Algorithms on Strings, Trees, and Sequences: Computer Science and Computational Biology}. Cambridge University Press, 1997.
+
+\bibitem{weiner1973} P.~Weiner, ``Linear pattern matching algorithms,'' in \emph{Proc. 14th Annu. Symp. Switching and Automata Theory (SWAT)}, 1973, pp.~1--11.
+
+\bibitem{burrows1994} M.~Burrows and D.~J. Wheeler, ``A block-sorting lossless data compression algorithm,'' Digital Systems Research Center, Research Report 124, 1994.
+
+\bibitem{ferragina2000} P.~Ferragina and G.~Manzini, ``Opportunistic data structures with applications,'' in \emph{Proc. 41st IEEE Symp. Foundations of Computer Science (FOCS)}, 2000, pp.~390--398.
+
+\bibitem{li2009} H.~Li and R.~Durbin, ``Fast and accurate short read alignment with Burrows--Wheeler transform,'' \emph{Bioinformatics}, vol.~25, no.~14, pp.~1754--1760, 2009.
+
+\bibitem{langmead2009} B.~Langmead, C.~Trapnell, M.~Pop, and S.~L. Salzberg, ``Ultrafast and memory-efficient alignment of short DNA sequences to the human genome,'' \emph{Genome Biology}, vol.~10, no.~3, R25, 2009.
+
+\bibitem{lander2001} E.~S. Lander \emph{et al.}, ``Initial sequencing and analysis of the human genome,'' \emph{Nature}, vol.~409, pp.~860--921, 2001.
+
+\bibitem{karkkainen2003} J.~K\"arkk\"ainen and P.~Sanders, ``Simple linear work suffix array construction,'' in \emph{Automata, Languages and Programming (ICALP 2003)}, LNCS vol.~2719, 2003, pp.~943--955.
+
+\bibitem{karkkainen2006} J.~K\"arkk\"ainen, P.~Sanders, and S.~Burkhardt, ``Linear work suffix array construction,'' \emph{J. ACM}, vol.~53, no.~6, pp.~918--936, 2006.
+
+\bibitem{kim2005} D.~K. Kim, J.~S. Sim, H.~Park, and K.~Park, ``Constructing suffix arrays in linear time,'' \emph{J. Discrete Algorithms}, vol.~3, no.~2--4, pp.~126--142, 2005.
+
+\bibitem{ko2005} P.~Ko and S.~Aluru, ``Space efficient linear time construction of suffix arrays,'' \emph{J. Discrete Algorithms}, vol.~3, no.~2--4, pp.~143--156, 2005.
+
+\bibitem{nong2011} G.~Nong, S.~Zhang, and W.~H. Chan, ``Two efficient algorithms for linear time suffix array construction,'' \emph{IEEE Trans. Comput.}, vol.~60, no.~10, pp.~1471--1484, 2011.
+
+\bibitem{larsson2007} N.~J. Larsson and K.~Sadakane, ``Faster suffix sorting,'' \emph{Theoretical Computer Science}, vol.~387, no.~3, pp.~258--272, 2007.
+
+\bibitem{puglisi2007} S.~J. Puglisi, W.~F. Smyth, and A.~H. Turpin, ``A taxonomy of suffix array construction algorithms,'' \emph{ACM Comput. Surv.}, vol.~39, no.~2, Article 4, 2007.
+
+\bibitem{ferragina2009} P.~Ferragina, R.~Gonz\'alez, G.~Navarro, and R.~Venturini, ``Compressed text indexes: From theory to practice,'' \emph{ACM J. Exp. Algorithmics}, vol.~13, Article 1.12, 2009.
+
+\bibitem{pizzachili} Pizza\&Chili Corpus, ``Compressed indexes and their testbeds,'' \url{https://pizzachili.dcc.uchile.cl/texts.html}, accessed Dec. 2026.
+
+\bibitem{burkhardt2003} S.~Burkhardt and J.~K\"arkk\"ainen, ``Fast lightweight suffix array construction and checking,'' in \emph{Combinatorial Pattern Matching (CPM 2003)}, LNCS vol.~2676, 2003, pp.~55--69.
+
+\bibitem{cormen2009} T.~H. Cormen, C.~E. Leiserson, R.~L. Rivest, and C.~Stein, \emph{Introduction to Algorithms}, 3rd~ed. MIT Press, 2009.
+
+\bibitem{hennessy2017} J.~L. Hennessy and D.~A. Patterson, \emph{Computer Architecture: A Quantitative Approach}, 6th~ed. Morgan Kaufmann, 2017.
+
+\bibitem{kasai2001} T.~Kasai, G.~Lee, H.~Arimura, S.~Arikawa, and K.~Park, ``Linear-time longest-common-prefix computation in suffix arrays and its applications,'' in \emph{Combinatorial Pattern Matching (CPM 2001)}, LNCS vol.~2089, 2001, pp.~181--192.
+
+\bibitem{ukkonen1995} E.~Ukkonen, ``On-line construction of suffix trees,'' \emph{Algorithmica}, vol.~14, no.~3, pp.~249--260, 1995.
+
+\end{thebibliography}
+
+\end{document}
