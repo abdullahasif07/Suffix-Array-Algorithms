@@ -95,8 +95,8 @@ there.
 | `report/` | Report drafts | Yes |
 | `examples/` | `cacao.txt`, a tiny example used by the VS Code tasks | Yes |
 
-Other files: `README.md` (short overview), `notes.md` (log of surprising results), `CLAUDE.md`
-(project rules), `.vscode/tasks.json` (buttons for VS Code, see section 8).
+Other files: `README.md` (short overview), `notes.md` (log of surprising results),
+`.vscode/tasks.json` (buttons for VS Code, see section 8).
 
 ---
 
